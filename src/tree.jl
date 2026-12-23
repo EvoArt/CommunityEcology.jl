@@ -251,6 +251,46 @@ function _newick(io, t, v)
     t.parent[v] != 0 && print(io, ":", repr(t.edge[v]))
 end
 
+# a new tip under the innermost open bracket
+function _newnode!(parent, edge, name, istip, stack)
+    push!(parent, isempty(stack) ? 0 : stack[end]); push!(edge, 0.0); push!(name, ""); push!(istip, true)
+    isempty(stack) || (istip[stack[end]] = false)
+    return length(parent)
+end
+
+# the label at index i, quoted or not, and the index after it
+function _readlabel(txt, i)
+    if i <= lastindex(txt) && txt[i] == '\''
+        j = nextind(txt, i)
+        buf = IOBuffer()
+        while j <= lastindex(txt)
+            if txt[j] == '\''
+                if j < lastindex(txt) && txt[nextind(txt, j)] == '\''
+                    print(buf, '\''); j = nextind(txt, nextind(txt, j)); continue
+                end
+                break
+            end
+            print(buf, txt[j]); j = nextind(txt, j)
+        end
+        return String(take!(buf)), nextind(txt, j)
+    end
+    j = i
+    while j <= lastindex(txt) && !(txt[j] in "(),:;")
+        j = nextind(txt, j)
+    end
+    return String(strip(txt[i:prevind(txt, j)])), j
+end
+
+# the branch length at index i (0 when there is none), and the index after it
+function _readlength(txt, i)
+    (i <= lastindex(txt) && txt[i] == ':') || return 0.0, i
+    j = k = nextind(txt, i)
+    while k <= lastindex(txt) && !(txt[k] in "(),;")
+        k = nextind(txt, k)
+    end
+    return parse(Float64, strip(txt[j:prevind(txt, k)])), k
+end
+
 """
     read_newick(text_or_file)
 
@@ -263,54 +303,10 @@ function read_newick(s::AbstractString)
     stack = Int[]
     cur = 0
     i = firstindex(txt)
-    function newnode()
-        push!(parent, isempty(stack) ? 0 : stack[end]); push!(edge, 0.0); push!(name, ""); push!(istip, true)
-        isempty(stack) || (istip[stack[end]] = false)
-        return length(parent)
-    end
-    readlabel() = begin
-        if i <= lastindex(txt) && txt[i] == '\''
-            j = i + 1
-            buf = IOBuffer()
-            while j <= lastindex(txt)
-                if txt[j] == '\''
-                    if j < lastindex(txt) && txt[nextind(txt, j)] == '\''
-                        print(buf, '\''); j = nextind(txt, nextind(txt, j)); continue
-                    end
-                    break
-                end
-                print(buf, txt[j]); j = nextind(txt, j)
-            end
-            i = nextind(txt, j)
-            String(take!(buf))
-        else
-            j = i
-            while j <= lastindex(txt) && !(txt[j] in "(),:;")
-                j = nextind(txt, j)
-            end
-            lab = strip(txt[i:prevind(txt, j)])
-            i = j
-            String(lab)
-        end
-    end
-    readlength() = begin
-        if i <= lastindex(txt) && txt[i] == ':'
-            j = nextind(txt, i)
-            k = j
-            while k <= lastindex(txt) && !(txt[k] in "(),;")
-                k = nextind(txt, k)
-            end
-            v = parse(Float64, strip(txt[j:prevind(txt, k)]))
-            i = k
-            v
-        else
-            0.0
-        end
-    end
     while i <= lastindex(txt)
         ch = txt[i]
         if ch == '('
-            cur = newnode()
+            cur = _newnode!(parent, edge, name, istip, stack)
             push!(stack, cur)
             i = nextind(txt, i)
         elseif ch == ','
@@ -318,14 +314,14 @@ function read_newick(s::AbstractString)
         elseif ch == ')'
             cur = pop!(stack)
             i = nextind(txt, i)
-            name[cur] = readlabel()
-            edge[cur] = readlength()
+            name[cur], i = _readlabel(txt, i)
+            edge[cur], i = _readlength(txt, i)
         elseif isspace(ch)
             i = nextind(txt, i)
         else
-            cur = newnode()
-            name[cur] = readlabel()
-            edge[cur] = readlength()
+            cur = _newnode!(parent, edge, name, istip, stack)
+            name[cur], i = _readlabel(txt, i)
+            edge[cur], i = _readlength(txt, i)
         end
     end
     # renumber: tips first, in reading order
